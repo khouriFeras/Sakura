@@ -1,0 +1,23 @@
+# Stays running and creates Sakura's new products as drafts at 00:00 Amman time.
+#
+#   docker compose up -d --build                  start it, or apply a change
+#   docker compose logs -f                        what each night did
+#   docker compose exec sync python sync.py plan  check now; changes nothing
+#   docker compose exec sync python sync.py push  do tonight's run now
+#   docker compose down                           stop it
+#
+# Run it on ONE machine only: two copies at midnight can create a product twice.
+services:
+  sync:
+    build: .
+    image: sakura-shopify-sync
+    container_name: sakura-sync
+    env_file: .env
+    volumes:
+      # The generated copy, so a product is not paid for twice. To read it:
+      #   docker compose cp sync:/data/sakura_enriched.xlsx .
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:

@@ -1,0 +1,8 @@
+# Only what the Dockerfile copies. .env above all must not reach an image.
+*
+!requirements.txt
+!sync.py
+!enrich.py
+!sakuraAPI.py
+!sku_aliases.json
+!crontab
