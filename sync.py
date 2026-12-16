@@ -6,6 +6,7 @@ Sakura catalog -> unified-product-system -> Shopify.
     python sync.py enrich     run the new products through unified-product-system,
                               to read the copy before anything is uploaded
     python sync.py push       create the new products in Shopify, as drafts
+    python sync.py prices     set the price of existing products to Sakura's
 
 Products are created by the rules of the Ekha uploader (ikeah API): draft, the
 pipeline's copy, SEO fields and URL handle, the supplier's category next to the
@@ -14,9 +15,8 @@ not been enriched yet; a product the pipeline gives nothing for is still
 created, with Sakura's own copy and the tag TAGGER_ERROR_TAG.
 
 Every command re-reads the store first and matches on SKU (Sakura's model), so
-only products the store does not have are ever enriched or created. A product
-that already exists is never modified: where its price differs from Sakura's,
-plan reports it and leaves it alone.
+only products the store does not have are ever enriched or created. Of a product
+that already exists only the price is ever modified, and only by prices.
 
 Each product lands in one group:
     NEW      not in the store
@@ -99,7 +99,7 @@ def load_env(path=HERE / ".env"):
 VARIANTS_QUERY = """
 query($search: String!, $cursor: String) {
   productVariants(first: 100, after: $cursor, query: $search) {
-    nodes { sku price product { id title status vendor } }
+    nodes { id sku price compareAtPrice product { id title status vendor } }
     pageInfo { hasNextPage endCursor }
   }
 }"""
@@ -113,6 +113,18 @@ mutation($input: ProductSetInput!) {
     userErrors { field message }
   }
 }"""
+
+
+PRICE_MUTATION = """
+mutation($product: ID!, $variants: [ProductVariantsBulkInput!]!) {
+  productVariantsBulkUpdate(productId: $product, variants: $variants) {
+    productVariants { id price }
+    userErrors { field message }
+  }
+}"""
+
+# A bigger jump than this is more likely a typo at Sakura than a new price.
+MAX_PRICE_CHANGE_PERCENT = 40
 
 
 class ShopifyError(RuntimeError):
@@ -179,6 +191,13 @@ class Shopify:
             raise (HandleTaken if taken else ShopifyError)(message)
         return result["product"]
 
+    def set_price(self, variant, price):
+        result = self.call(PRICE_MUTATION, {
+            "product": variant["product"]["id"],
+            "variants": [{"id": variant["id"], "price": price}]})["productVariantsBulkUpdate"]
+        if result["userErrors"]:
+            raise ShopifyError("; ".join(e["message"] for e in result["userErrors"]))
+
 
 # -- planning --------------------------------------------------------------
 
@@ -220,6 +239,24 @@ def feed_price(item):
 
 def shopify_price(item, markup_percent):
     return f"{feed_price(item) * (1 + markup_percent / 100):.3f}"
+
+
+def price_change(entry, vendor, markup_percent):
+    """(new price, reason to hold it) for an existing product, or None when there
+    is nothing to change."""
+    if entry.group != EXISTS or feed_price(entry.item) is None:
+        return None
+    new, old = shopify_price(entry.item, markup_percent), float(entry.match["price"])
+    if abs(float(new) - old) < 0.001:
+        return None
+    hold = ""
+    if entry.match["product"]["vendor"].lower() != vendor.lower():
+        hold = f"sold under vendor {entry.match['product']['vendor']!r}"
+    elif entry.match.get("compareAtPrice"):
+        hold = "on sale in the store"
+    elif old and abs(float(new) - old) / old * 100 > MAX_PRICE_CHANGE_PERCENT:
+        hold = f"changes by more than {MAX_PRICE_CHANGE_PERCENT}%"
+    return new, hold
 
 
 def make_plan(items, vendor_variants, other_variants, aliases, released=()):
@@ -514,6 +551,34 @@ def cmd_push(plan, args, shopify):
         sys.exit(f"{failed} of {len(new)} failed. Run plan again before retrying.")
 
 
+def cmd_prices(plan, args, shopify):
+    changes = [(e, *c) for e in plan if (c := price_change(e, args.vendor, args.markup))]
+    if args.limit:
+        changes = changes[:args.limit]
+    if not changes:
+        print("Every price already matches Sakura's.")
+        return
+    released = {key(s) for s in args.skus.split(",") if s.strip()}
+    updated = failed = held = 0
+    for e, new, hold in changes:
+        line = f"{e.match['sku']}: {e.match['price']} -> {new}  ({e.match['product']['status']})"
+        if hold and key(e.sku) not in released:
+            held += 1
+            print(f"  HELD    {line}: {hold}; to apply it: --skus \"{e.sku}\"")
+            continue
+        try:
+            shopify.set_price(e.match, new)
+        except ShopifyError as err:
+            failed += 1
+            print(f"  FAILED  {line}: {err}")
+        else:
+            updated += 1
+            print(f"  updated {line}")
+    print(f"Prices: {updated} updated, {held} held, {failed} failed")
+    if failed:
+        sys.exit(1)
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -522,7 +587,7 @@ def main():
 
     ap = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0],
                                  epilog="Run plan first. See README.md.")
-    ap.add_argument("command", choices=["plan", "enrich", "push"])
+    ap.add_argument("command", choices=["plan", "enrich", "push", "prices"])
     ap.add_argument("--category", "-c", help="one category: " + ", ".join(CATEGORY_SLUGS))
     ap.add_argument("--skus", default="", help="comma separated models; also releases held ones")
     ap.add_argument("--limit", type=int, default=0, help="at most this many products")
@@ -551,7 +616,8 @@ def main():
 
     counts = {g: sum(e.group == g for e in plan) for g in (NEW, EXISTS, HOLD, SKIP)}
     print(f"{shopify.domain}: " + ", ".join(f"{n} {g}" for g, n in counts.items()))
-    {"plan": cmd_plan, "enrich": cmd_enrich, "push": cmd_push}[args.command](plan, args, shopify)
+    {"plan": cmd_plan, "enrich": cmd_enrich, "push": cmd_push,
+     "prices": cmd_prices}[args.command](plan, args, shopify)
 
 
 if __name__ == "__main__":

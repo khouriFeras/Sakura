@@ -1,4 +1,5 @@
-# Stays running and creates Sakura's new products as drafts at 00:00 Amman time.
+# Stays running and creates Sakura's new products as drafts and updates prices,
+# at the times in crontab (Amman time).
 #
 #   docker compose up -d --build                  start it, or apply a change
 #   docker compose logs -f                        what each night did

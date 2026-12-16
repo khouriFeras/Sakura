@@ -29,9 +29,10 @@ python sync.py enrich --limit 2           # try two products first
 python sync.py enrich                     # the rest; writes sakura_enriched.xlsx for review
 python sync.py push --limit 1             # create one draft and look at it in Admin
 python sync.py push
+python sync.py prices                     # existing products: set Sakura's price
 ```
 
-All three take `--category fridges`, `--skus A,B` and `--limit N`.
+All of them take `--category fridges`, `--skus A,B` and `--limit N`.
 Enriched products are saved and not sent again; `enrich --redo` forces it.
 
 ## Every night, in Docker
@@ -41,7 +42,8 @@ docker compose up -d --build    # on the server, next to a filled-in .env
 docker compose logs -f
 ```
 
-The container stays up and runs `sync.py push` at **00:00 Amman time** (`crontab`), so
+The container stays up and runs `sync.py push` at **00:00 and 12:00 Amman time**, and
+`sync.py prices` 15 minutes after each (`crontab`), so
 whatever Sakura added that day is waiting as drafts in the morning. After editing `crontab`
 or the code, run `up -d --build` again; after editing `.env`, `docker compose up -d`.
 
@@ -65,14 +67,17 @@ Products are created the way the Ekha uploader (`ikeah API`) creates them:
 - **Not enriched** does not mean not uploaded: `push` enriches what is missing, and a product
   the pipeline returns nothing for is created with Sakura's own copy, tagged
   `productsystem_error`. `productsystem_failed` means the tagger could not place it.
-- **Existing products are left alone.** Price differences are only listed in the plan.
+- **Existing products only ever get a new price**, from `prices`, live ones included. A price
+  edited by hand in Shopify is put back to Sakura's. A change is held, and logged as `HELD`,
+  when it is over 40%, the product is on sale (has a compare-at price) or it belongs to
+  another vendor; `prices --skus <model>` applies it anyway.
 
 Where Sakura differs from Ekha:
 
 - **Markup is 0, not 16.** Ekha quotes before tax and the 16% adds it. Sakura's prices are
   its public, already round ones. Set `PRICE_MARKUP_PERCENT=16` to add it anyway.
-- **Availability is not a tag**, only `custom.availability`: existing products are never
-  updated, so the tag would go stale.
+- **Availability is not a tag**, only `custom.availability`: only the price of existing
+  products is updated, so the tag would go stale.
 - **Stock is not set.** Sakura publishes no quantities, so new products start at 0.
 - **Look-alikes are held.** A model one character away from an unmatched store SKU, or one
   Sakura displays under a different code, is created only when named in `--skus`.

@@ -107,6 +107,26 @@ class Copy(unittest.TestCase):
         self.assertNotIn("seo", p)
 
 
+class Prices(unittest.TestCase):
+    def change(self, price, stored="100.000", markup=0, vendor="SAKURA", **kw):
+        match = {**variant("A-1", stored, vendor), **kw}
+        return sync.price_change(sync.make_plan([item("A-1", price)], [match], [], {})[0],
+                                 "SAKURA", markup)
+
+    def test_difference_is_applied(self):
+        self.assertEqual(self.change("110"), ("110.000", ""))
+
+    def test_nothing_to_change(self):
+        self.assertIsNone(self.change("100"))
+        self.assertIsNone(self.change(""))
+        self.assertIsNone(self.change("100", "116.000", markup=16))
+
+    def test_doubtful_changes_are_held(self):
+        self.assertIn("40%", self.change("10")[1])
+        self.assertIn("sale", self.change("110", compareAtPrice="120.000")[1])
+        self.assertIn("Other", self.change("110", vendor="Other")[1])
+
+
 class Collect(unittest.TestCase):
     def collect(self, **row):
         row = {"_ref": "A-1", "Title": "t", "Body (HTML)": "<p>b</p>", "tags": "", **row}

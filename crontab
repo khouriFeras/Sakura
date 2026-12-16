@@ -1,3 +1,4 @@
-# minute hour day month weekday -- 00:00 every day, Amman time (TZ in the Dockerfile).
+# minute hour day month weekday -- 00:00 and 12:00 every day, Amman time (TZ in the Dockerfile).
 # A run still going when the next one is due is never started twice.
-0 0 * * * python /app/sync.py push
+0 0,12  * * * python /app/sync.py push
+15 0,12 * * * python /app/sync.py prices

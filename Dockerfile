@@ -1,4 +1,4 @@
-# Sakura -> Shopify, every night at 00:00 Amman time (see crontab).
+# Sakura -> Shopify, twice a day, Amman time (see crontab).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
